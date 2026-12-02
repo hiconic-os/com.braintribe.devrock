@@ -15,5 +15,19 @@ See the License for the specific language governing permissions and
 limitations under the License.
 -->
 <project xmlns:artifact="antlib:org.apache.maven.artifact.ant" xmlns:bt="antlib:com.braintribe.build.ant.tasks" basedir="." default="install">
+	<property name="wire.enrichment" value="asm" />
+	<property name="unittests.jvmarg1" value="-Dcom.braintribe.wire.enrichment=${wire.enrichment}" />
 	<bt:import artifact="com.braintribe.devrock.ant:unit-test-ant-script#1.0" useCase="DEVROCK"/>
+
+	<target name="test" description="Runs MC Core tests against every Wire managed-space enrichment backend">
+		<antcall target="unit-test-ant-script.test">
+			<param name="wire.enrichment" value="asm" />
+		</antcall>
+		<antcall target="unit-test-ant-script.test">
+			<param name="wire.enrichment" value="class-file" />
+		</antcall>
+		<antcall target="unit-test-ant-script.test">
+			<param name="wire.enrichment" value="compare" />
+		</antcall>
+	</target>
 </project>
