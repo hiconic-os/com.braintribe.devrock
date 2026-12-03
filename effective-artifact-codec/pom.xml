@@ -7,7 +7,8 @@
  <dependencies>
   <dependency><groupId>com.braintribe.devrock</groupId><artifactId>effective-artifact-model</artifactId><version>${V.com.braintribe.devrock}</version></dependency>
   <dependency><groupId>com.braintribe.devrock</groupId><artifactId>compiled-artifact-model</artifactId><version>${V.com.braintribe.devrock}</version></dependency>
-  <dependency><groupId>com.braintribe.gm</groupId><artifactId>yaml-marshaller</artifactId><version>${V.com.braintribe.gm}</version></dependency>
-  <dependency><groupId>com.braintribe.gm</groupId><artifactId>marshaller-commons</artifactId><version>${V.com.braintribe.gm}</version></dependency>
+  <dependency><groupId>com.braintribe.gm</groupId><artifactId>yaml-marshaller</artifactId><version>[2.0.33,2.1)</version></dependency>
+  <dependency><groupId>com.braintribe.gm</groupId><artifactId>marshaller-commons</artifactId><version>[2.0.20,2.1)</version></dependency>
+  <dependency><groupId>com.braintribe.gm</groupId><artifactId>marshaller-api</artifactId><version>[2.0.28,2.1)</version></dependency>
  </dependencies>
 </project>
