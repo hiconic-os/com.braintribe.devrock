@@ -16,14 +16,13 @@
 package com.braintribe.devrock.mc.core.resolver;
 
 import java.util.function.Predicate;
-
-import org.checkerframework.checker.nullness.qual.NonNull;
-
 import com.braintribe.caffeine.ValuePredicateStalingCacheExpiry;
 import com.braintribe.cc.lcd.EqProxy;
 import com.braintribe.cfg.Configurable;
 import com.braintribe.cfg.InitializationAware;
 import com.braintribe.cfg.Required;
+import com.braintribe.devrock.mc.api.context.OperationContext;
+import com.braintribe.devrock.mc.api.context.OperationStates;
 import com.braintribe.devrock.mc.api.resolver.CompiledArtifactIdentificationAssocResolver;
 import com.braintribe.devrock.mc.core.declared.commons.HashComparators;
 import com.braintribe.gm.model.reason.Maybe;
@@ -32,60 +31,31 @@ import com.braintribe.utils.lcd.LazyInitialized;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.github.benmanes.caffeine.cache.LoadingCache;
 
-
-/**
- *  a {@link CachingCompiledArtifactAssocResolver} can cache different types linked to a {@link CompiledArtifactIdentification}
- * 
- * @author pit/dirk
- *
- */
+/** Contextual compiled/declared results cannot suppress a new operation's descriptor refresh. */
 public class CachingCompiledArtifactAssocResolver<V> implements CompiledArtifactIdentificationAssocResolver<V>, InitializationAware {
-	private LoadingCache<EqProxy<CompiledArtifactIdentification>,LazyInitialized<Maybe<V>>> cache;
-	private CompiledArtifactIdentificationAssocResolver<V> delegate;
-	private Predicate<? super V> updateFilter;
-	
-	/**
-	 * @param delegate - the {@link CompiledArtifactIdentificationAssocResolver} to use if it's not in cache
-	 */
-	@Configurable @Required
-	public void setDelegate(CompiledArtifactIdentificationAssocResolver<V> delegate) {
-		this.delegate = delegate;
-	}
-	
-	/**
-	 * @param updateFilter - a filter to decide whether the cached element needs to be refreshed, default never
-	 */
-	@Configurable
-	public void setUpdateFilter(Predicate<? super V> updateFilter) {
-		this.updateFilter = updateFilter;
-	}
-	
-	@Override
-	public void postConstruct() {
-		@NonNull
-		Caffeine<Object, Object> builder = Caffeine.newBuilder();
-		if (updateFilter != null) {
-			builder.expireAfter( new ValuePredicateStalingCacheExpiry<>( updateFilter));
-		}
-		cache = builder.build( this::delegateResolve);		
-	}
-	
-	/**
-	 * caffeine cache loader function 
-	 * @param eqProxy - the {@link EqProxy} containing the {@link CompiledArtifactIdentification}
-	 * @return - V
-	 */
-	private LazyInitialized<Maybe<V>> delegateResolve( EqProxy<CompiledArtifactIdentification> eqProxy) {
-		return new LazyInitialized<>(() -> delegate.resolve( eqProxy.get()));
-	}
-	
-	
-	@Override
-	public Maybe<V> resolve(CompiledArtifactIdentification artifactIdentification) {
-		EqProxy<CompiledArtifactIdentification> key = HashComparators.compiledArtifactIdentification.eqProxy(artifactIdentification);
-		Maybe<V> v = cache.get( key).get();
-		return v; 
-	}
-	
-	
+    private CompiledArtifactIdentificationAssocResolver<V> delegate;
+    private Predicate<? super V> updateFilter;
+    private final OperationStates.Key<LoadingCache<EqProxy<CompiledArtifactIdentification>, LazyInitialized<Maybe<V>>>> cache = OperationStates.key();
+
+    private final OperationStates.Key<LoadingCache<EqProxy<CompiledArtifactIdentification>, LazyInitialized<Maybe<V>>>> originalCache=OperationStates.key();
+
+    @Configurable @Required
+    public void setDelegate(CompiledArtifactIdentificationAssocResolver<V> delegate) { this.delegate = delegate; }
+    @Configurable
+    public void setUpdateFilter(Predicate<? super V> updateFilter) { this.updateFilter = updateFilter; }
+    /** Retained for existing manually constructed and Wire-managed clients. */
+    @Override public void postConstruct() {}
+
+    private LoadingCache<EqProxy<CompiledArtifactIdentification>, LazyInitialized<Maybe<V>>> newCache(OperationContext operation) {
+        Caffeine<Object, Object> builder = Caffeine.newBuilder();
+        if (updateFilter != null) builder.expireAfter(new ValuePredicateStalingCacheExpiry<>(updateFilter));
+        return builder.build(key -> new LazyInitialized<>(() -> delegate.resolve(key.get(), operation)));
+    }
+    @Override
+    public Maybe<V> resolve(CompiledArtifactIdentification id) { return resolve(id, OperationContext.create()); }
+    @Override
+    public Maybe<V> resolve(CompiledArtifactIdentification id, OperationContext operation) {
+        return operation.states().acquire(com.braintribe.devrock.mc.api.context.OriginalDescriptorAttribute.required(operation)?originalCache:cache, () -> newCache(operation))
+                .get(HashComparators.compiledArtifactIdentification.eqProxy(id)).get();
+    }
 }

@@ -1,0 +1,6 @@
+/bin
+/build
+/dist
+/velocity.log*
+
+/.container.cfg.xml

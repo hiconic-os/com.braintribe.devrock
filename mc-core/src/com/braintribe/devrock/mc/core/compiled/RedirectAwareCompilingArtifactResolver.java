@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.compiled;
 
+import com.braintribe.devrock.mc.api.context.*;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -52,7 +54,10 @@ public class RedirectAwareCompilingArtifactResolver implements CompiledArtifactR
 	}
 	
 	@Override
-	public Maybe<CompiledArtifact> resolve(CompiledArtifactIdentification compiledArtifactIdentification) {
+	public Maybe<CompiledArtifact> resolve(CompiledArtifactIdentification compiledArtifactIdentification) { return resolve(compiledArtifactIdentification, OperationContext.create()); }
+
+	@Override
+	public Maybe<CompiledArtifact> resolve(CompiledArtifactIdentification compiledArtifactIdentification, OperationContext operation){
 		
 		Set<EqProxy<CompiledArtifactIdentification>> cycleCandidates = null;
 		
@@ -60,7 +65,7 @@ public class RedirectAwareCompilingArtifactResolver implements CompiledArtifactR
 		List<CompiledArtifactIdentification> relocationIdentifications = null; 
 		
 		while (true) {
-			Maybe<CompiledArtifact> artifactMaybe = delegate.resolve(compiledArtifactIdentification);
+			Maybe<CompiledArtifact> artifactMaybe = delegate.resolve(compiledArtifactIdentification, operation);
 			
 
 			if (artifactMaybe.isUnsatisfied()) {

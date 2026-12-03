@@ -227,4 +227,10 @@ public class BasicArtifactPartResolverPersistenceDelegate implements ArtifactPar
 	
 	
 
+
+ @Override public PartAvailabilityAccess createPartAvailabilityAccess(CompiledArtifactIdentification id, File root, Function<File,ReadWriteLock> locks, BiFunction<ArtifactIdentification,Version,Boolean> versions, com.braintribe.devrock.mc.api.context.OperationContext operation) {
+  var access=createPartAvailabilityAccess(id,root,locks,versions);
+  if(access instanceof SnapshotPartAvailabilityAccess snapshot) snapshot.setOperationContext(operation);
+  return access;
+ }
 }

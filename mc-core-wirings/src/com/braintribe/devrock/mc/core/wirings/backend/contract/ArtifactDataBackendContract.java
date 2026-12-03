@@ -122,5 +122,6 @@ public interface ArtifactDataBackendContract extends WireSpace {
 	
 	Function<File, ReadWriteLock> lockSupplier();
 	
+
+ default com.braintribe.devrock.mc.api.repository.RepositoryBootstrapExpert bootstrapExpert(Repository repository){return null;}
 }	
-	

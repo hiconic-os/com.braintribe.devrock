@@ -15,49 +15,29 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.resolver;
 
-import java.util.Optional;
-
-import com.braintribe.cc.lcd.EqProxy;
+import com.braintribe.devrock.mc.api.context.OperationContext;
+import com.braintribe.devrock.mc.api.context.OperationStates;
 import com.braintribe.devrock.mc.api.resolver.DependencyResolver;
 import com.braintribe.devrock.mc.core.declared.commons.HashComparators;
 import com.braintribe.gm.model.reason.Maybe;
 import com.braintribe.model.artifact.compiled.CompiledArtifactIdentification;
 import com.braintribe.model.artifact.compiled.CompiledDependencyIdentification;
-import com.github.benmanes.caffeine.cache.Caffeine;
-import com.github.benmanes.caffeine.cache.LoadingCache;
 
-/**
- * a caching implementation of the {@link DependencyResolver}
- * 
- * @author pit/dirk
- *
- */
+/** Dependency results are shared within one operation, never across independent freshness decisions. */
 public class CachingDependencyResolver implements DependencyResolver {
+    private final DependencyResolver delegate;
+    private final OperationStates.Key<OperationCache<Object, Maybe<CompiledArtifactIdentification>>> cache = OperationStates.key();
 
-	private LoadingCache<EqProxy<CompiledDependencyIdentification>, Maybe<CompiledArtifactIdentification>> cache;
-	private DependencyResolver delegate;
+    public CachingDependencyResolver(DependencyResolver delegate) { this.delegate = delegate; }
 	
-	{
-		cache = Caffeine.newBuilder().build(this::load);
-	}
+    @Override
+    public Maybe<CompiledArtifactIdentification> resolveDependency(CompiledDependencyIdentification id) {
+        return resolveDependency(id, OperationContext.create());
+    }
 	
-	public CachingDependencyResolver(DependencyResolver delegate) {
-		super();
-		this.delegate = delegate;
-	}
-
-	@Override
-	public Maybe<CompiledArtifactIdentification> resolveDependency( CompiledDependencyIdentification dependencyIdentification) {	
-		return cache.get( HashComparators.compiledDependencyIdentification.eqProxy(dependencyIdentification));
-	}
-	
-	/**
-	 * @param eqproxy - an {@link EqProxy} of the {@link CompiledDependencyIdentification}
-	 * @return - an {@link Optional} containing the {@link CompiledDependencyIdentification} or an empty one if not found
-	 */
-	private Maybe<CompiledArtifactIdentification> load( EqProxy<CompiledDependencyIdentification> eqproxy) {
-		Maybe<CompiledArtifactIdentification> result = delegate.resolveDependency( eqproxy.get());
-		return result;
-	}
-
+    @Override
+    public Maybe<CompiledArtifactIdentification> resolveDependency(CompiledDependencyIdentification id, OperationContext operation) {
+        return operation.states().acquire(cache, OperationCache::new).get(
+                HashComparators.compiledDependencyIdentification.eqProxy(id), () -> delegate.resolveDependency(id, operation));
+    }
 }

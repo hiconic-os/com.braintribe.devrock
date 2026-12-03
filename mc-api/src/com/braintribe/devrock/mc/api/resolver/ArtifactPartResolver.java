@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.api.resolver;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import com.braintribe.gm.model.reason.Maybe;
 import com.braintribe.model.artifact.compiled.CompiledArtifactIdentification;
 import com.braintribe.model.artifact.essential.PartIdentification;
@@ -46,4 +48,11 @@ public interface ArtifactPartResolver {
 		return resolvePart(identification, partIdentification, null);
 	}
 		
+    default Maybe<ArtifactDataResolution> resolvePart(CompiledArtifactIdentification id, PartIdentification part, Version override, OperationContext operation) { return resolvePart(id, part, override); }
+
+    /** Optional self-contained descriptor path. Unsupported leaves ordinary POM compilation unchanged. */
+    default Maybe<com.braintribe.model.artifact.compiled.CompiledArtifact> resolveCompiledDescriptor(CompiledArtifactIdentification id, OperationContext operation) {
+        return com.braintribe.gm.model.reason.Reasons.build(com.braintribe.gm.model.reason.essential.UnsupportedOperation.T).text("No self-contained artifact descriptor support").toMaybe();
+    }
+
 }

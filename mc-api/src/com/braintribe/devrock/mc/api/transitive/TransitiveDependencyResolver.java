@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.api.transitive;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import java.util.Collections;
 
 import com.braintribe.devrock.mc.api.classpath.ClasspathDependencyResolver;
@@ -44,4 +46,6 @@ public interface TransitiveDependencyResolver {
 	default AnalysisArtifactResolution resolve(TransitiveResolutionContext context, CompiledTerminal terminal) {
 		return resolve(context, Collections.singletonList(terminal));
 	}
+    default AnalysisArtifactResolution resolve(TransitiveResolutionContext context, Iterable<? extends CompiledTerminal> terminals, OperationContext operation) { return resolve(context, terminals); }
+
 }

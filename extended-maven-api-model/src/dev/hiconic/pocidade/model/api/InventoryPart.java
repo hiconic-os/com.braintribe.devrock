@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+package dev.hiconic.pocidade.model.api;
+import com.braintribe.model.generic.reflection.*;
+import com.braintribe.model.generic.GenericEntity;
+import java.util.Date;
+import java.util.Map;
+public interface InventoryPart extends InventoryEntry {
+ boolean getGenerated(); void setGenerated(boolean generated);
+ EntityType<InventoryPart> T=EntityTypes.T(InventoryPart.class);
+ ArtifactPartAddress getPart(); void setPart(ArtifactPartAddress part);
+ String getClassifier(); void setClassifier(String classifier);
+ String getType(); void setType(String type);
+ boolean getLiteral(); void setLiteral(boolean literal);
+ boolean getMetadata(); void setMetadata(boolean metadata);
+ Long getSize(); void setSize(Long size);
+ Date getCreatedAt(); void setCreatedAt(Date createdAt);
+ Map<String,String> getChecksums(); void setChecksums(Map<String,String> checksums);
+ /** Current logical content revision, for consistent metadata/payload downloads. */
+ String getRevision(); void setRevision(String revision);
+ /** True only when anonymous policy evaluation permits downloading the file. */
+ boolean getPubliclyDownloadable(); void setPubliclyDownloadable(boolean publiclyDownloadable);
+ /** Published, versioned release content; snapshots, staging and metadata are mutable. */
+ boolean getImmutable(); void setImmutable(boolean immutable);
+ boolean getCanDownload(); void setCanDownload(boolean canDownload);
+ /** Advertised generator output; bytes/revision need not exist until requested. */
+ boolean getPotential(); void setPotential(boolean value);
+}

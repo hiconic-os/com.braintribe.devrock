@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.compiled;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import com.braintribe.cfg.Configurable;
 import com.braintribe.cfg.Required;
 import com.braintribe.devrock.mc.api.compiled.DeclaredArtifactCompilingNode;
@@ -53,4 +55,9 @@ public class BasicCompiledArtifactResolver implements CompiledArtifactResolver {
 		return Maybe.complete( node.get().getCompiledArtifact(null));					
 	}
 
+
+ @Override public Maybe<CompiledArtifact> resolve(CompiledArtifactIdentification id, OperationContext operation) {
+  var node=compilingNodeResolver.resolve(id,operation);
+  return node.isUnsatisfied()?node.emptyCast():Maybe.complete(node.get().getCompiledArtifact(null));
+ }
 }

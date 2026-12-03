@@ -27,4 +27,7 @@ public interface PartDownloadManager {
 	 * @return - an new {@link PartDownloadScope} to be used for downloading 
 	 */
 	PartDownloadScope openDownloadScope();
+
+ default PartDownloadScope openDownloadScope(com.braintribe.devrock.mc.api.context.OperationContext operation) { return openDownloadScope(); }
+
 }

@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.resolver.transitive;
 
+import com.braintribe.devrock.mc.api.context.*;
+
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -145,9 +147,16 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 		executorService.shutdownNow();
 	}
 
+    public boolean awaitTermination(long timeout, java.util.concurrent.TimeUnit unit) throws InterruptedException {
+        return executorService.awaitTermination(timeout,unit);
+    }
+
 	@Override
-	public AnalysisArtifactResolution resolve(TransitiveResolutionContext context, Iterable<? extends CompiledTerminal> terminals) {
-		return new StatefulTransitiveResolver(context, terminals).resolve();
+	public AnalysisArtifactResolution resolve(TransitiveResolutionContext context, Iterable<? extends CompiledTerminal> terminals) { return resolve(context, terminals, OperationContext.create()); }
+
+	@Override
+	public AnalysisArtifactResolution resolve(TransitiveResolutionContext context, Iterable<? extends CompiledTerminal> terminals, OperationContext operation){
+		return new StatefulTransitiveResolver(context, terminals, operation).resolve();
 	}
 	
 	/**
@@ -180,6 +189,7 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 	 * 
 	 */
 	private class StatefulTransitiveResolver {
+		private final OperationContext operation;
 		
 		private final Iterable<? extends CompiledTerminal> terminals;
 		private final Map<EqProxy<CompiledDependencyIdentification>, Promise<Maybe<CompiledArtifact>>> compiledArtifactPromises = new ConcurrentHashMap<>();
@@ -197,9 +207,10 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 		private final TransitiveResolutionContext resolutionContext;
 		private ConditionalTraversingScope globalTraversingScope;
 		
-		public StatefulTransitiveResolver(TransitiveResolutionContext resolutionContext, Iterable<? extends CompiledTerminal> terminals) {
+		public StatefulTransitiveResolver(TransitiveResolutionContext resolutionContext, Iterable<? extends CompiledTerminal> terminals, OperationContext parentOperation) {
 			super();
 			this.resolutionContext = resolutionContext;
+			this.operation = (parentOperation.attributes().findAttribute(TransitiveWalkAttribute.class).isPresent() ? parentOperation : parentOperation.newOperation()).derive(a -> a.set(TransitiveWalkAttribute.class, resolutionContext));
 			this.terminals = terminals;
 			artifactFilter = nullSafePredicate(resolutionContext.artifactFilter());
 			dependencyFilter = nullSafePredicate(resolutionContext.dependencyFilter());
@@ -237,6 +248,7 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 		 * @return - the resulting {@link AnalysisArtifactResolution}
 		 */
 		public AnalysisArtifactResolution resolve() {
+            OperationControl.check(operation);
 			AnalysisArtifactResolution resolution = AnalysisArtifactResolution.T.create();
 			
 			for (CompiledTerminal terminal: terminals) {
@@ -282,6 +294,7 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 				collatorReason.getReasons().addAll(invalidationReasons);
 			}
 			
+            OperationControl.check(operation);
 			return new StatefulResultPostProcessing(resolution).process();
 		}
 
@@ -400,7 +413,7 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 				PartEnrichingContext enrichingContext = resolutionContext.enrich();
 				
 				if (enrichingContext != null)
-					partEnricher.enrich(enrichingContext, resolution.getSolutions());
+					partEnricher.enrich(enrichingContext, resolution.getSolutions(), operation);
 				
 				return resolution;
 			}
@@ -673,7 +686,10 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 		}
 		
 		private Maybe<CompiledArtifact> resolveDependencyIdentificationSync(CompiledDependencyIdentification dependency) {
-			Maybe<CompiledArtifactIdentification> optionalIdentification = dependencyResolver.resolveDependency(dependency);
+            OperationControl.check(operation);
+            var control=OperationControl.find(operation);
+            if(control!=null) control.activity(dependency.asString());
+			Maybe<CompiledArtifactIdentification> optionalIdentification = dependencyResolver.resolveDependency(dependency, operation);
 			
 			if (optionalIdentification.isUnsatisfied()) {
 				return optionalIdentification.whyUnsatisfied().asMaybe();
@@ -683,7 +699,7 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 			
 			CompiledArtifactResolver effectiveArtifactResolver = includeRelocationDependencies? directArtifactResolver: redirectAwareArtifactResolver;
 			
-			Maybe<CompiledArtifact> optionalArtifact = effectiveArtifactResolver.resolve(artifactIdentification);
+			Maybe<CompiledArtifact> optionalArtifact = effectiveArtifactResolver.resolve(artifactIdentification, operation);
 			
 			if (optionalArtifact.isUnsatisfied()) {
 				return TemplateReasons.build(UnresolvedArtifact.T).enrich(r -> r.setArtifact(artifactIdentification)) //
@@ -691,6 +707,8 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 			}
 			
 			CompiledArtifact compiledArtifact = optionalArtifact.get();
+            if(control!=null) control.completed(dependency.asString());
+            OperationControl.check(operation);
 			
 			return Maybe.complete(compiledArtifact);
 		}
@@ -743,19 +761,22 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 		}
 		
 		private void waitForAsyncCompletion() {
-			synchronized (asyncMonitor) {
-				if (asyncProcesses == 0)
-					return;
-				
-				try {
-					asyncMonitor.wait();
-				} catch (InterruptedException e) {
-					Exceptions.unchecked(e, "Unexpected interruption");
-				}
-			}
-		}
+            synchronized (asyncMonitor) {
+                while (asyncProcesses != 0) {
+                    OperationControl.check(operation);
+                    try { asyncMonitor.wait(OperationControl.find(operation) == null ? 0L : 100L); }
+                    catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        OperationControl.check(operation);
+                        throw Exceptions.unchecked(e, "Unexpected interruption");
+                    }
+                }
+                OperationControl.check(operation);
+            }
+        }
 		
 		private <T> Promise<T> submit(Supplier<T> supplier) {
+            OperationControl.check(operation);
 			onAsyncStart();
 			
 			var ac = AttributeContexts.peek();
@@ -763,7 +784,8 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 			executorService.submit(() -> {
 				AttributeContexts.push(ac);
 				try {
-					promise.accept(supplier.get());
+					OperationControl.check(operation);
+                    promise.accept(supplier.get());
 				}
 				catch (Throwable e) {
 					promise.onFailure(e);
@@ -912,8 +934,19 @@ public class BasicTransitiveDependencyResolver implements TransitiveDependencyRe
 			}
 			
 			private void initPomPart() {
+				var descriptor = com.braintribe.devrock.mc.api.context.ArtifactDescriptorOrigins.find(operation, artifact);
+				if (descriptor != null) {
+					Part part = Part.T.create();
+					part.setResource(descriptor.data().getResource());
+					part.setClassifier(descriptor.part().getClassifier());
+					part.setType(descriptor.part().getType());
+					part.setRepositoryOrigin(descriptor.data().repositoryId());
+					analysisArtifact.getParts().put(descriptor.part().asString(), part);
+					return;
+				}
+
 				// TODO: handle Reasons
-				Maybe<ArtifactDataResolution> pomPart = artifactPartResolver.resolvePart(artifact, PartIdentifications.pom, null);
+				Maybe<ArtifactDataResolution> pomPart = artifactPartResolver.resolvePart(artifact, PartIdentifications.pom, null, operation);
 				ArtifactDataResolution artifactDataResolution = pomPart.get();
 				
 				Part part = Part.T.create();

@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.api.resolver;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import com.braintribe.gm.model.reason.Maybe;
 import com.braintribe.model.artifact.compiled.CompiledArtifactIdentification;
 import com.braintribe.model.artifact.compiled.CompiledDependencyIdentification;
@@ -31,4 +33,6 @@ public interface DependencyResolver {
 	 * @return - the best matching {@link CompiledArtifactIdentification} 
 	 */
 	Maybe<CompiledArtifactIdentification> resolveDependency( CompiledDependencyIdentification dependencyIdentification);
+    default Maybe<CompiledArtifactIdentification> resolveDependency(CompiledDependencyIdentification id, OperationContext operation) { return resolveDependency(id); }
+
 }

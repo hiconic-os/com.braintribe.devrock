@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.resolver;
 
+import com.braintribe.devrock.mc.api.context.*;
+
 import java.util.function.Supplier;
 
 import com.braintribe.devrock.mc.api.resolver.CompiledArtifactIdentificationAssocResolver;
@@ -35,4 +37,6 @@ public class DeferredCompiledArtifactIdentificationAssocResolver<T> implements C
 	public Maybe<T> resolve(CompiledArtifactIdentification compiledArtifactIdentification) {
 		return lazyDelegate.get().resolve(compiledArtifactIdentification);
 	}
+
+ @Override public Maybe<T> resolve(CompiledArtifactIdentification id, OperationContext operation) { return lazyDelegate.get().resolve(id, operation); }
 }

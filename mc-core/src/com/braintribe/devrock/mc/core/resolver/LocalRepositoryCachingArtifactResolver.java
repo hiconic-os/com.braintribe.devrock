@@ -15,6 +15,14 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.resolver;
 
+import com.braintribe.devrock.mc.api.context.*;
+
+
+import com.braintribe.devrock.mc.api.resolver.PreparedArtifactDataResolver;
+import com.braintribe.model.artifact.compiled.CompiledArtifact;
+import com.braintribe.devrock.mc.api.resolver.DirectCacheArtifactDataResolution;
+import com.braintribe.devrock.mc.api.resolver.BulkArtifactDataResolver;
+import com.braintribe.devrock.mc.api.resolver.CachePartTransfer;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -96,13 +104,11 @@ import com.github.benmanes.caffeine.cache.LoadingCache;
  * @author pit/dirk
  *
  */
-public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifactResolver, LifecycleAware {
+public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifactResolver, com.braintribe.devrock.mc.api.resolver.BulkPartResolver, LifecycleAware {
 	private static final Logger logger = Logger.getLogger(LocalRepositoryCachingArtifactResolver.class);
 	public static final int MAX_THREADS = 20;
 	private final List<ArtifactPartResolverPersistenceDelegate> delegates = new ArrayList<>();
-	private final LoadingCache<EqProxy<ArtifactIdentification>, Maybe<List<VersionInfo>>> versionsCache;
 	
-	private final LoadingCache<EqProxy<CompiledPartIdentification>, Maybe<ArtifactDataResolution>> resolutionCache;
 	private final LoadingCache<EqProxy<CompiledArtifactIdentification>, List<PartAvailabilityAccess>> partAvailabilityAccessCache;
 	private final LoadingCache<EqProxy<ArtifactIdentification>, Set<EqProxy<Version>>> localVersionsCache;
 	private static 	DeclaredMavenMetaDataMarshaller metadataMarshaller = new DeclaredMavenMetaDataMarshaller();
@@ -113,8 +119,6 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	private int maxThreads = MAX_THREADS;
 	
 	public LocalRepositoryCachingArtifactResolver() {
-		versionsCache = Caffeine.newBuilder().build( this::loadVersions);		
-		resolutionCache = Caffeine.newBuilder().build( this::loadPartData);
 		localVersionsCache = Caffeine.newBuilder().build( this::loadLocalMetaData);
 		partAvailabilityAccessCache = Caffeine.newBuilder().build( this::loadPartAvailabilityAccesses);
 	}
@@ -147,6 +151,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	
 	@Override
 	public void postConstruct() {
+		for (var delegate : delegates) if (delegate.resolver() instanceof PreparedArtifactDataResolver prepared) prepared.configureCache(localRepository,lockProvider);
 		es = Executors.newFixedThreadPool( Math.max( delegates.size(), maxThreads));		
 	}
 
@@ -175,7 +180,9 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	 * @param eqProxy - the {@link EqProxy} of a {@link CompiledArtifactIdentification}
 	 * @return - a {@link List} of created {@link PartAvailabilityAccess} that can handle the artifact's parts
 	 */
-	private List<PartAvailabilityAccess> loadPartAvailabilityAccesses( EqProxy<CompiledArtifactIdentification> eqProxy) {
+	private List<PartAvailabilityAccess> loadPartAvailabilityAccesses( EqProxy<CompiledArtifactIdentification> eqProxy) { return loadPartAvailabilityAccesses(eqProxy, OperationContext.create()); }
+
+	private List<PartAvailabilityAccess> loadPartAvailabilityAccesses( EqProxy<CompiledArtifactIdentification> eqProxy, OperationContext operation){
 			
 		List<PartAvailabilityAccess> accesses = new ArrayList<>( delegates.size());
 				
@@ -185,7 +192,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 			if (!delegate.artifactFilter().matches( cai)) {
 				continue;
 			}
-			accesses.add( delegate.createPartAvailabilityAccess(cai, localRepository, lockProvider, this::doesLocalVersionExist));			
+			accesses.add( delegate.createPartAvailabilityAccess(cai, localRepository, lockProvider, this::doesLocalVersionExist, operation));
 		}
 		return accesses;	
 	}
@@ -233,7 +240,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	 * loader function for Caffeine cache  of the VersionInfo
 	 * @param eqProxy - the {@link EqProxy} that wraps the {@link ArtifactIdentification}
 	 */
-	private Maybe<List<VersionInfo>> loadVersions( EqProxy<ArtifactIdentification> eqProxy) {
+	private Maybe<List<VersionInfo>> loadVersions( EqProxy<ArtifactIdentification> eqProxy, OperationContext operation){
 				
 		// basic idea is that only the maven-metadata (source of the versions) of the dominant repository are really instantly resolved
 		// and recessive repositories (any non-dominant repository) are only resolved if no dominant repository was able to answer
@@ -243,7 +250,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 		EffectiveDelegates effectiveDelegates = determineEffectiveDelegates(artifactIdentification);
 		
 		for (ArtifactPartResolverPersistenceDelegate delegate: effectiveDelegates.dominantDelegates()) {
-			Maybe<List<VersionInfo>> versionsMaybe = acquireVersionInfo(artifactIdentification, delegate);
+			Maybe<List<VersionInfo>> versionsMaybe = acquireVersionInfo(artifactIdentification, delegate, operation);
 			
 			if (versionsMaybe.isUnsatisfied())
 				return TemplateReasons.build(UnaccessibleArtifactVersions.T) //
@@ -260,7 +267,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 		List<Pair<Future<Maybe<List<VersionInfo>>>, Integer>> futures = new ArrayList<>(delegates.size());
 		
 		for (ArtifactPartResolverPersistenceDelegate delegate: effectiveDelegates.normalDelegates()) {
-			Future<Maybe<List<VersionInfo>>> future = submit(() -> acquireVersionInfo(artifactIdentification, delegate));
+			Future<Maybe<List<VersionInfo>>> future = submit(() -> acquireVersionInfo(artifactIdentification, delegate, operation));
 			futures.add(Pair.of(future, null));
 		}
 		
@@ -354,8 +361,8 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 		}
 	}
 	
-	private Maybe<List<VersionInfo>> acquireVersionInfo(ArtifactIdentification artifactIdentification, ArtifactPartResolverPersistenceDelegate delegate) {
-		Maybe<List<VersionInfo>> unfilteredResultMaybe = acquireUnfilteredVersionInfo(artifactIdentification, delegate);
+	private Maybe<List<VersionInfo>> acquireVersionInfo(ArtifactIdentification artifactIdentification, ArtifactPartResolverPersistenceDelegate delegate, OperationContext operation) {
+		Maybe<List<VersionInfo>> unfilteredResultMaybe = acquireUnfilteredVersionInfo(artifactIdentification, delegate, operation);
 		
 		if (unfilteredResultMaybe.isUnsatisfied())
 			return unfilteredResultMaybe.whyUnsatisfied().asMaybe();
@@ -372,10 +379,10 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 		return delegate.artifactFilter().matches(CompiledArtifactIdentification.from(artId, version.version()));
 	}
 
-	private Maybe<List<VersionInfo>> acquireUnfilteredVersionInfo(ArtifactIdentification artifactIdentification, ArtifactPartResolverPersistenceDelegate delegate) {
+	private Maybe<List<VersionInfo>> acquireUnfilteredVersionInfo(ArtifactIdentification artifactIdentification, ArtifactPartResolverPersistenceDelegate delegate, OperationContext operation) {
 		if (delegate.isCachable()) {
 			Duration duration = delegate.updateInterval();
-			MavenMetaData metadata = ensureMetaData(artifactIdentification, metadataMarshaller, delegate, duration);
+			MavenMetaData metadata = ensureMetaData(artifactIdentification, metadataMarshaller, delegate, duration, operation);
 			// construct the overview entry
 			if (metadata != null) {
 				List<VersionInfo> versionInfos = new ArrayList<>();
@@ -394,7 +401,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 			}
 		}
 		else {
-			return delegate.resolver().getVersionsReasoned(artifactIdentification);
+			return delegate.resolver().getVersionsReasoned(artifactIdentification, operation);
 		}
 		
 		return Maybe.complete(Collections.emptyList());
@@ -404,9 +411,11 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	 * make sure that a maven metadata file is correctly present, updated et al 
 	 */
 	private MavenMetaData ensureMetaData(ArtifactIdentification artifactIdentification, DeclaredMavenMetaDataMarshaller metadataMarshaller,
-			ArtifactPartResolverPersistenceDelegate delegate, Duration duration) {
+			ArtifactPartResolverPersistenceDelegate delegate, Duration duration, OperationContext operation) {
 		logger.trace("ensuring metadata for " + ArtifactIdentification.asString(artifactIdentification) + " for " + delegate.repositoryId());
-
+		// Prepare outside the metadata file lock. The selected repository owns this snapshot.
+		Maybe<ArtifactDataResolution> preparedMetadata = delegate.resolver() instanceof PreparedArtifactDataResolver
+				? delegate.resolver().resolveMetadata(artifactIdentification, operation) : null;
 		File metadataFile = ArtifactAddressBuilder.build().root( localRepository.getAbsolutePath()).artifact(artifactIdentification).metaData( delegate.repositoryId()).toPath().toFile();
 		
 		ReadWriteLock lock = lockProvider.apply(metadataFile);
@@ -428,15 +437,13 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 					requiresUpdate = true;
 				}
 			}
-			
-			
+			if (preparedMetadata != null) requiresUpdate = true;
 			if (requiresUpdate) {				
 				logger.trace("requiring update for metadata of " + ArtifactIdentification.asString(artifactIdentification) + " from " + delegate.repositoryId());
 				// download and read at the same time..
 				boolean downloaded = false;
 				Reason error = null;
-				
-				Maybe<ArtifactDataResolution> metadataOptional = delegate.resolver().resolveMetadata(artifactIdentification);
+				Maybe<ArtifactDataResolution> metadataOptional = preparedMetadata != null ? preparedMetadata : delegate.resolver().resolveMetadata(artifactIdentification, operation);
 				
 				// there's a new metadata from remote 
 				if (metadataOptional.isSatisfied()) {
@@ -444,7 +451,8 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 					
 					logger.trace("downloading " + ArtifactIdentification.asString(artifactIdentification) + " metadata from " + resolution.repositoryId());
 					
-					Reason downloadFailure = Downloads.downloadReasoned(metadataFile, resolution::openStream);
+					Reason downloadFailure;
+                    try(var timing=OperationTiming.measure(operation,"mc.metadata.install")){downloadFailure = Downloads.downloadReasoned(metadataFile, resolution::openStream);}
 
 					if (downloadFailure == null) {
 						downloaded = true;
@@ -478,7 +486,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 					FileCommons.removeMarkerFile(lockProvider, metadataFile);				
 				}
 				// if we had to update, but couldn't, we just load the outdated file if it's there 
-				if (!downloaded && !metadataFile.exists()) {					
+				if (!downloaded && (!metadataFile.exists() || preparedMetadata != null && metadataOptional.isUnsatisfiedBy(NotFound.T))) {
 					MavenMetaData metadata = createEmptyMetadata(artifactIdentification);
 					// if we're told to store the 'empty' metadata, do so
 					if (delegate.cacheDefaultMetadataFile()) {
@@ -495,7 +503,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 			}
 			if (metadataFile.exists()) {
 				// no update, just read the file
-				try ( InputStream in = new BufferedInputStream(new FileInputStream(metadataFile), IOTools.SIZE_64K)) {
+				try (var timing=OperationTiming.measure(operation,"mc.metadata.parse"); InputStream in = new BufferedInputStream(new FileInputStream(metadataFile), IOTools.SIZE_64K)) {
 					return (MavenMetaData) metadataMarshaller.unmarshall(in);
 				}
 				catch (Exception e) {
@@ -526,24 +534,32 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	 * @param partIdentification - an {@link EqProxy} of the {@link CompiledPartIdentification}
 	 * @return - an {@link Optional} with the {@link ArtifactDataResolution} or an empty one
 	 */
-	private Maybe<ArtifactDataResolution> loadPartData( EqProxy<CompiledPartIdentification> partIdentification) {
+	private Maybe<ArtifactDataResolution> loadPartData( EqProxy<CompiledPartIdentification> partIdentification, OperationContext operation){ try(var timing = OperationTiming.measure(operation,"mc.part.acquire")) {
 		
 		CompiledPartIdentification cpi = partIdentification.get();
 		
-		List<PartAvailabilityAccess> partAvailabilityAccesses = partAvailabilityAccessCache.get( HashComparators.compiledArtifactIdentification.eqProxy(cpi));
+		List<PartAvailabilityAccess> partAvailabilityAccesses = operation.states().acquire(operationAccesses, OperationCache::new).get(HashComparators.compiledArtifactIdentification.eqProxy(cpi), () -> loadPartAvailabilityAccesses(HashComparators.compiledArtifactIdentification.eqProxy(cpi), operation));
 		
 		LazyInitialized<Reason> availabilityProblem = new LazyInitialized<>(() -> TemplateReasons.build(UnresolvedPart.T).assign( UnresolvedPart::setPart, cpi).toReason());
 		
 		// TODO : potential for parallel resolving on UNKNOWN 
 		for (PartAvailabilityAccess pa : partAvailabilityAccesses) {
-			switch ( pa.getAvailability(cpi)) {
+            var known = candidateAvailability(pa,cpi,operation);
+            if (known.isUnsatisfied()) {
+                if (!known.isUnsatisfiedBy(NotFound.T)) availabilityProblem.get().getReasons().add(known.whyUnsatisfied());
+                continue;
+            }
+            PartAvailability availability = known.get();
+			switch (availability) {
 				case available: {
-					return ensureExistingPart( pa, cpi);
+					var existing = ensureExistingPart(pa,cpi,operation);
+					if (existing.isUnsatisfiedBy(NotFound.T)) { rememberAvailability(pa,cpi,PartAvailability.unavailable); continue; }
+					return existing;
 				}
 				case unavailable: 
 					continue;					
 				case unknown: 
-					Maybe<ArtifactDataResolution> candidate = tryUnknownPart( pa, cpi);
+					Maybe<ArtifactDataResolution> candidate = tryUnknownPart( pa, cpi, operation);
 					if (candidate.isSatisfied()) {
 						return candidate;
 					}
@@ -574,7 +590,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 								.enrich(r -> r.setPart(PartIdentification.from(cpi)))
 								.enrich(r -> r.setArtifact(CompiledArtifactIdentification.from(cpi)))
 								.toMaybe();							
-	}
+	 } }
 
 	/**
 	 * loader functions for local maven metadata
@@ -621,19 +637,21 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	 * @param cpi - the {@link CompiledPartIdentification}
 	 * @return - 
 	 */
-	private Maybe<ArtifactDataResolution> tryUnknownPart(PartAvailabilityAccess pa, CompiledPartIdentification cpi) {		
+	private Maybe<ArtifactDataResolution> tryUnknownPart(PartAvailabilityAccess pa, CompiledPartIdentification cpi, OperationContext operation) {
 		File part = ArtifactAddressBuilder.build().root(localRepository.getAbsolutePath()).compiledArtifact(cpi).part(cpi, pa.getActualVersion()).toPath().toFile();
 
-		Maybe<ArtifactDataResolution> optional = pa.repoDelegate().resolver().resolvePart(cpi, cpi, pa.getActualVersion());
+		Maybe<ArtifactDataResolution> optional = pa.repoDelegate().resolver().resolvePart(cpi, cpi, pa.getActualVersion(), operation);
 		if (!optional.isSatisfied()) {
-			pa.setAvailablity(cpi, PartAvailability.unavailable);
+			rememberAvailability(pa,cpi, PartAvailability.unavailable);
 			return optional;
 		}
 		
 		ArtifactDataResolution resolve = optional.get();
-		if (part.exists()) {
+		if (resolve instanceof DirectCacheArtifactDataResolution) {
+			Reason failure=downloadPart(cpi,part,resolve); if(failure!=null)return failure.asMaybe();
+		} else if (part.exists()) {
 			if (!resolve.isBacked()) {
-				pa.setAvailablity(cpi, PartAvailability.unavailable);
+				rememberAvailability(pa,cpi, PartAvailability.unavailable);
 				return Reasons.build(NotFound.T).toMaybe();
 			}
 		}
@@ -643,7 +661,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
  
 				if (reason != null) {
 					if (reason instanceof NotFound) {
-						pa.setAvailablity(cpi, PartAvailability.unavailable);
+						rememberAvailability(pa,cpi, PartAvailability.unavailable);
 					}
 					
 					return reason.asMaybe();	
@@ -654,7 +672,7 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 			}
 		}
 		
-		pa.setAvailablity(cpi, PartAvailability.available);
+		rememberAvailability(pa,cpi, PartAvailability.available);
 		FileResource resource = FileResource.T.create();
 		resource.setPath( part.getAbsolutePath());
 		resource.setName( part.getName());						
@@ -663,17 +681,18 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 		return Maybe.complete(basicArtifactDataResolution);		
 	}
 
-	private Maybe<ArtifactDataResolution> ensureExistingPart(PartAvailabilityAccess pa, CompiledPartIdentification cpi) {
-		Version actualVersion = pa.getActualVersion();	
+	private Maybe<ArtifactDataResolution> ensureExistingPart(PartAvailabilityAccess pa, CompiledPartIdentification cpi, OperationContext operation) {return ensureExistingPart(pa,cpi,operation,pa.getActualVersion(),false);}
+    private Maybe<ArtifactDataResolution> ensureExistingPart(PartAvailabilityAccess pa,CompiledPartIdentification cpi,OperationContext operation,Version actualVersion,boolean preserveReason){
 		if (!pa.repoDelegate().isCachable()) {
-			return pa.repoDelegate().resolver().resolvePart(cpi, cpi, actualVersion);
+			return pa.repoDelegate().resolver().resolvePart(cpi, cpi, actualVersion, operation);
 		}
 		
-		File part = ArtifactAddressBuilder.build().root(localRepository.getAbsolutePath()).compiledArtifact(cpi).part(cpi, pa.getActualVersion()).toPath().toFile();
-		if (!part.exists()) {	
+		File part = ArtifactAddressBuilder.build().root(localRepository.getAbsolutePath()).compiledArtifact(cpi).part(cpi, actualVersion).toPath().toFile();
+		if (!part.exists() || pa.repoDelegate().resolver() instanceof PreparedArtifactDataResolver) {
 			// versions can be used.. CAI version : 1.0.1-SNAPSHOT, CPI version 1.0.1-20210702.145253-10815
-			Maybe<ArtifactDataResolution> optional = pa.repoDelegate().resolver().resolvePart(cpi, cpi, actualVersion);
+			Maybe<ArtifactDataResolution> optional = pa.repoDelegate().resolver().resolvePart(cpi, cpi, actualVersion, operation);
 			if (!optional.isSatisfied())  {
+				if (preserveReason || optional.isUnsatisfiedBy(NotFound.T)) return optional;
 				if (!pa.repository().getOffline()) {					
 					String msg = "cannot resolve part [" + cpi.asString() + "] (actual part version : " + actualVersion.asString() + ") repository [" + pa.repoDelegate().repositoryId() + "]";
 					throw new IllegalStateException(msg);
@@ -706,21 +725,18 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	
 	private Reason downloadPart(CompiledPartIdentification cdi, File part, ArtifactDataResolution artifactDataResolution) {
 		logger.trace("downloading " + cdi.asString() + " from " + artifactDataResolution.repositoryId());
+		if (artifactDataResolution instanceof DirectCacheArtifactDataResolution direct) return direct.downloadTo(part,lockProvider);
 		return Downloads.downloadLocked(cdi, artifactDataResolution.repositoryId(), part, artifactDataResolution::openStream, lockProvider);
 	}
 
 	@Override
 	public Maybe<ArtifactDataResolution> resolvePart(CompiledArtifactIdentification identification, PartIdentification partIdentification, Version partVersionOverride) {
-		// TODO: don't locally cache parts from uncacheable repos 
-		// TODO 2 : check if that works with SNAPSHOTS
-		CompiledPartIdentification cpi = CompiledPartIdentification.from(identification, partIdentification);		
-		Maybe<ArtifactDataResolution> optional = resolutionCache.get( HashComparators.compiledPartIdentification.eqProxy(cpi));	
-		return optional;
+		return resolvePart(identification,partIdentification,partVersionOverride,OperationContext.create());
 	}
 	
 	@Override
 	public Maybe<List<VersionInfo>> getVersionsReasoned(ArtifactIdentification artifactIdentification) {
-		return versionsCache.get( HashComparators.artifactIdentification.eqProxy(artifactIdentification));
+		return getVersionsReasoned(artifactIdentification,OperationContext.create());
 	}
 
 	@Override
@@ -779,6 +795,111 @@ public class LocalRepositoryCachingArtifactResolver implements ReflectedArtifact
 	}
 	
 	
+
+ private final OperationStates.Key<OperationCache<Object,Maybe<List<VersionInfo>>>> operationVersions = OperationStates.key();
+ private final OperationStates.Key<OperationCache<Object,Maybe<ArtifactDataResolution>>> operationParts = OperationStates.key();
+ private final OperationStates.Key<OperationCache<Object,List<PartAvailabilityAccess>>> operationAccesses = OperationStates.key();
+ @Override public Maybe<List<VersionInfo>> getVersionsReasoned(ArtifactIdentification id, OperationContext operation) {
+  var key = HashComparators.artifactIdentification.eqProxy(id);
+  return operation.states().acquire(operationVersions, OperationCache::new).get(key, () -> loadVersions(key, operation));
+ }
+ @Override public Maybe<ArtifactDataResolution> resolvePart(CompiledArtifactIdentification id, PartIdentification part, Version override, OperationContext operation) {
+  var key = HashComparators.compiledPartIdentification.eqProxy(CompiledPartIdentification.from(id,part));
+  return operation.states().acquire(operationParts, OperationCache::new).get(key, () -> loadPartData(key, operation));
+ }
+
+
+ @Override public Maybe<CompiledArtifact> resolveCompiledDescriptor(CompiledArtifactIdentification id,OperationContext operation){
+  var pom=CompiledPartIdentification.from(id,com.braintribe.devrock.mc.api.commons.PartIdentifications.pom);
+  var accesses=operation.states().acquire(operationAccesses,OperationCache::new).get(HashComparators.compiledArtifactIdentification.eqProxy(id),()->loadPartAvailabilityAccesses(HashComparators.compiledArtifactIdentification.eqProxy(id),operation));
+  for(var pa:accesses){
+   if(!pa.repoDelegate().artifactFilter().matches(pom))continue;
+   var resolver=pa.repoDelegate().resolver();
+   if(resolver instanceof com.braintribe.devrock.mc.api.resolver.CompiledDescriptorProvider provider){
+    var preferred=provider.prepareCompiledDescriptor(id,operation);if(preferred.isUnsatisfied()){if(preferred.isUnsatisfiedBy(NotFound.T))continue;return preferred.emptyCast();}
+    var descriptor=CompiledPartIdentification.from(id,preferred.get().part());
+    var data=ensureExistingPart(pa,descriptor,operation,preferred.get().resolvedVersion(),true);if(data.isUnsatisfied())return data.emptyCast();
+    var compiled=provider.readCompiledDescriptor(id,data.get(),operation);if(compiled.isSatisfied())com.braintribe.devrock.mc.api.context.ArtifactDescriptorOrigins.remember(operation,compiled.get(),preferred.get().part(),data.get());return compiled;
+   }
+   var known=candidateAvailability(pa,pom,operation);if(known.isUnsatisfied())return known.emptyCast();
+   // Never jump over an earlier local/ordinary repository merely because it lacks this optimization.
+   if(known.get()!=PartAvailability.unavailable)break;
+  }
+  return com.braintribe.gm.model.reason.Reasons.build(com.braintribe.gm.model.reason.essential.UnsupportedOperation.T).text("Selected origin requires ordinary POM compilation").toMaybe();
+ }
+ private void rememberAvailability(PartAvailabilityAccess pa, CompiledPartIdentification cpi, PartAvailability availability) {
+  if (!(pa instanceof com.braintribe.devrock.mc.core.repository.local.SnapshotPartAvailabilityAccess)) pa.setAvailablity(cpi,availability);
+ }
+
+ private record CandidateKey(ArtifactPartResolverPersistenceDelegate repository, String part) {}
+ private record BulkCandidate(PartAvailabilityAccess access, CachePartTransfer transfer, PartAvailability availability) {}
+ private final OperationStates.Key<java.util.concurrent.ConcurrentMap<CandidateKey,Reason>> transferFailures = OperationStates.key();
+
+ /** Shared candidate semantics for single and bulk selection. */
+ private Maybe<PartAvailability> candidateAvailability(PartAvailabilityAccess pa,CompiledPartIdentification cpi,OperationContext operation) {
+  if(!pa.repoDelegate().artifactFilter().matches(cpi)) return Maybe.complete(PartAvailability.unavailable);
+  Reason rejected=operation.states().acquire(transferFailures,java.util.concurrent.ConcurrentHashMap::new).get(new CandidateKey(pa.repoDelegate(),cpi.asString()));
+  if(rejected!=null)return rejected.asMaybe();
+  PartAvailability stored=pa.getAvailability(cpi);
+  if(pa.repoDelegate().resolver() instanceof PreparedArtifactDataResolver prepared){
+   var known=prepared.availability(cpi,operation);if(known.isUnsatisfied())return known;
+   if(known.get()!=PartAvailability.unknown && known.get()!=stored)rememberAvailability(pa,cpi,known.get());
+   return known;
+  }
+  return Maybe.complete(stored);
+ }
+
+ @Override public boolean supportsBulkParts() { return delegates.stream().anyMatch(delegate->delegate.resolver() instanceof BulkArtifactDataResolver); }
+
+ /** Conservative first pass: never jump over an earlier ordinary/unknown repository. */
+ @Override public java.util.Map<CompiledPartIdentification,Maybe<ArtifactDataResolution>> resolveBulkParts(java.util.List<CompiledPartIdentification> parts,OperationContext operation) {
+  if(!supportsBulkParts())return java.util.Collections.emptyMap();
+  var results=new java.util.LinkedHashMap<CompiledPartIdentification,Maybe<ArtifactDataResolution>>();
+  var groups=new java.util.LinkedHashMap<BulkArtifactDataResolver,java.util.List<BulkCandidate>>();
+  var cache=operation.states().acquire(operationParts,OperationCache::new);
+  for(var cpi:parts){
+   var cached=cache.find(HashComparators.compiledPartIdentification.eqProxy(cpi));
+   if(cached!=null){results.put(cpi,cached);continue;}
+   try{
+    var key=HashComparators.compiledArtifactIdentification.eqProxy(cpi);
+    var accesses=operation.states().acquire(operationAccesses,OperationCache::new).get(key,()->loadPartAvailabilityAccesses(key,operation));
+    for(var pa:accesses){
+     var available=candidateAvailability(pa,cpi,operation);
+     if(available.isUnsatisfied()){if(available.isUnsatisfiedBy(NotFound.T))continue;break;}
+     if(available.get()==PartAvailability.unavailable)continue;
+     if(!pa.repoDelegate().isCachable() || !(pa.repoDelegate().resolver() instanceof BulkArtifactDataResolver bulk))break;
+     var selected=bulk.resolvePart(cpi,cpi,pa.getActualVersion(),operation);
+     if(selected.isUnsatisfied()){
+      if(selected.isUnsatisfiedBy(NotFound.T)){rememberAvailability(pa,cpi,PartAvailability.unavailable);operation.states().acquire(transferFailures,java.util.concurrent.ConcurrentHashMap::new).put(new CandidateKey(pa.repoDelegate(),cpi.asString()),selected.whyUnsatisfied());continue;}
+      break;
+     }
+     File target=ArtifactAddressBuilder.build().root(localRepository.getAbsolutePath()).compiledArtifact(cpi).part(cpi,pa.getActualVersion()).toPath().toFile();
+     groups.computeIfAbsent(bulk,ignored->new java.util.ArrayList<>()).add(new BulkCandidate(pa,new CachePartTransfer(cpi,selected.get(),target),available.get()));
+     break;
+    }
+   }catch(Exception e){results.put(cpi,InternalError.from(e,"Cannot select bulk part "+cpi.asString()).asMaybe());}
+  }
+  for(var group:groups.entrySet()){
+   java.util.Map<CachePartTransfer,Reason> outcomes;
+   try{outcomes=java.util.Objects.requireNonNull(group.getKey().downloadParts(group.getValue().stream().map(BulkCandidate::transfer).toList(),lockProvider,operation));}
+   catch(Exception e){outcomes=new java.util.HashMap<>();for(var candidate:group.getValue())outcomes.put(candidate.transfer(),InternalError.from(e,"Bulk transport failed"));}
+   for(var candidate:group.getValue()){
+    var transfer=candidate.transfer();if(!outcomes.containsKey(transfer))continue;
+    Reason failure=outcomes.get(transfer);var cpi=transfer.part();
+    if(failure==null&&!transfer.target().isFile())failure=Reasons.build(InternalError.T).text("Bulk transport did not publish its cache target").toReason();
+    if(failure!=null){
+     operation.states().acquire(transferFailures,java.util.concurrent.ConcurrentHashMap::new).put(new CandidateKey(candidate.access().repoDelegate(),cpi.asString()),failure);
+     if(failure instanceof NotFound){rememberAvailability(candidate.access(),cpi,PartAvailability.unavailable);continue;}
+     if(candidate.availability()==PartAvailability.unknown)continue;
+     Maybe<ArtifactDataResolution> failed=failure.asMaybe();results.put(cpi,failed);cache.get(HashComparators.compiledPartIdentification.eqProxy(cpi),()->failed);continue;
+    }
+    rememberAvailability(candidate.access(),cpi,PartAvailability.available);
+    var resource=FileResource.T.create();resource.setPath(transfer.target().getAbsolutePath());resource.setName(transfer.target().getName());resource.setFileSize(transfer.target().length());
+    var resolved=new BasicArtifactDataResolution(resource);resolved.setRepositoryId(candidate.access().repoDelegate().repositoryId());
+    Maybe<ArtifactDataResolution> result=Maybe.complete(resolved);results.put(cpi,result);
+    cache.get(HashComparators.compiledPartIdentification.eqProxy(cpi),()->result);
+   }
+  }
+  return results;
+ }
 }
-
-

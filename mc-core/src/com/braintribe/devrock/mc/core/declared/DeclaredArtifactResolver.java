@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.declared;
 
+import com.braintribe.devrock.mc.api.context.*;
+
 
 
 import java.io.BufferedInputStream;
@@ -65,9 +67,12 @@ public class DeclaredArtifactResolver implements CompiledArtifactIdentificationA
 
 
 	@Override
-	public Maybe<DeclaredArtifact> resolve(CompiledArtifactIdentification artifactIdentification) {
+	public Maybe<DeclaredArtifact> resolve(CompiledArtifactIdentification artifactIdentification) { return resolve(artifactIdentification, OperationContext.create()); }
+
+	@Override
+	public Maybe<DeclaredArtifact> resolve(CompiledArtifactIdentification artifactIdentification, OperationContext operation){
 		// TODO : the pom file is of interest, and should be 'written to'... requires the location of the file  	 
-		Maybe<ArtifactDataResolution> optional = partResolver.resolvePart(artifactIdentification, PartIdentifications.pom, null);
+		Maybe<ArtifactDataResolution> optional = partResolver.resolvePart(artifactIdentification, PartIdentifications.pom, null, operation);
 		if (optional.isUnsatisfied()) {
 			return optional.emptyCast();
 		}
@@ -81,7 +86,8 @@ public class DeclaredArtifactResolver implements CompiledArtifactIdentificationA
 			return maybeIn.emptyCast();
 		
 		try (InputStream stream = new BufferedInputStream(maybeIn.get(), IOTools.SIZE_64K)) {
-			Maybe<Object> declaredArtifactMaybe = marshaller.unmarshallReasoned( stream);
+			Maybe<Object> declaredArtifactMaybe;
+            try(var timing=OperationTiming.measure(operation,"mc.pom.parse")){declaredArtifactMaybe = marshaller.unmarshallReasoned(stream);}
 			if (declaredArtifactMaybe.isUnsatisfied()) {
 				final String reasonText;
 				

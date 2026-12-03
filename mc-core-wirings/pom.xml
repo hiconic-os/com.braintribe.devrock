@@ -32,6 +32,7 @@ limitations under the License.
         </license>
     </licenses>
     <dependencies>
+        <dependency><groupId>com.braintribe.devrock</groupId><artifactId>pocidade-mc-client</artifactId><version>${V.com.braintribe.devrock}</version></dependency>
         <dependency>
             <groupId>com.braintribe.wire</groupId>
             <artifactId>wire</artifactId>

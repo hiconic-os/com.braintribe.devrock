@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.resolver;
 
+import com.braintribe.devrock.mc.api.context.*;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -54,7 +56,10 @@ public class BasicDependencyResolver implements DependencyResolver {
 	}
 
 	@Override
-	public Maybe<CompiledArtifactIdentification> resolveDependency(CompiledDependencyIdentification dependencyIdentification) {
+	public Maybe<CompiledArtifactIdentification> resolveDependency(CompiledDependencyIdentification dependencyIdentification) { return resolveDependency(dependencyIdentification, OperationContext.create()); }
+
+	@Override
+	public Maybe<CompiledArtifactIdentification> resolveDependency(CompiledDependencyIdentification dependencyIdentification, OperationContext operation){
 		VersionExpression versionExpression = dependencyIdentification.getVersion();
 		
 		// in case the dependency has a concrete version we can directly imply a CompiledArtifactIdentification with no further resolutions 
@@ -63,7 +68,7 @@ public class BasicDependencyResolver implements DependencyResolver {
 		}
 		
 		// retrieve the available versions for the dependency
-		Maybe<List<VersionInfo>> versionsInfoMaybe = versionsResolver.getVersionsReasoned(dependencyIdentification);
+		Maybe<List<VersionInfo>> versionsInfoMaybe = versionsResolver.getVersionsReasoned(dependencyIdentification, operation.derive(a -> a.set(DependencyResolutionAttribute.class, dependencyIdentification)));
 		
 		if (versionsInfoMaybe.isUnsatisfied()) {
 			return versionsInfoMaybe.whyUnsatisfied().asMaybe();

@@ -98,4 +98,6 @@ public interface ArtifactPartResolverPersistenceDelegate {
 	 */
 	PartAvailabilityAccess createPartAvailabilityAccess(CompiledArtifactIdentification compiledArtifactIdentification, File localRepository, Function<File,ReadWriteLock> lockProvider, BiFunction<ArtifactIdentification, Version, Boolean> versionPredicate);
 	
+
+ default PartAvailabilityAccess createPartAvailabilityAccess(CompiledArtifactIdentification id, File root, Function<File,ReadWriteLock> locks, BiFunction<ArtifactIdentification,Version,Boolean> versions, com.braintribe.devrock.mc.api.context.OperationContext operation) { return createPartAvailabilityAccess(id,root,locks,versions); }
 }

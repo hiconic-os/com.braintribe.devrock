@@ -98,6 +98,7 @@ public class ArtifactDataBackendSpace implements ArtifactDataBackendContract {
 	private ArtifactDataResolverFactories artifactDataResolverFactories() {
 		ArtifactDataResolverFactories bean = new ArtifactDataResolverFactories();
 
+		bean.register(com.braintribe.devrock.model.repository.ResolvingMavenHttpRepository.T, this::pocidadeRepository);
 		bean.register(MavenHttpRepository.T, this::httpRepository);
 		bean.register(MavenFileSystemRepository.T, this::fileSystemRepository);
 		bean.register(CodebaseRepository.T, this::codebaseRepository);
@@ -170,6 +171,11 @@ public class ArtifactDataBackendSpace implements ArtifactDataBackendContract {
 
 		return bean;
 	}
+
+    @Managed
+    private dev.hiconic.pocidade.client.PocidadeArtifactDataResolver pocidadeRepository(com.braintribe.devrock.model.repository.ResolvingMavenHttpRepository repository) {
+        return new dev.hiconic.pocidade.client.PocidadeArtifactDataResolver(repository, standardHttpRepository(repository),pocidadeBootstrapScope(repository));
+    }
 
 	@Override
 	public ArtifactDataResolver httpRepository(MavenHttpRepository repository) {
@@ -369,4 +375,14 @@ public class ArtifactDataBackendSpace implements ArtifactDataBackendContract {
 		return bean;
 	}
 
+
+    @Managed private com.braintribe.devrock.mc.core.resolver.RepositoryBootstrapExpertFactories bootstrapFactories(){
+        var factories=new com.braintribe.devrock.mc.core.resolver.RepositoryBootstrapExpertFactories();
+        factories.register(Repository.T,repository->null);
+        factories.register(com.braintribe.devrock.model.repository.ResolvingMavenHttpRepository.T,this::pocidadeBootstrap);
+        return factories;
+    }
+    @Managed private dev.hiconic.pocidade.client.PocidadeBootstrapScope pocidadeBootstrapScope(com.braintribe.devrock.model.repository.ResolvingMavenHttpRepository repository){return new dev.hiconic.pocidade.client.PocidadeBootstrapScope();}
+    @Managed private dev.hiconic.pocidade.client.PocidadeRepositoryBootstrap pocidadeBootstrap(com.braintribe.devrock.model.repository.ResolvingMavenHttpRepository repository){return new dev.hiconic.pocidade.client.PocidadeRepositoryBootstrap(repository,lockSupplier(),pocidadeBootstrapScope(repository));}
+    @Override public com.braintribe.devrock.mc.api.repository.RepositoryBootstrapExpert bootstrapExpert(Repository repository){return repository.getOffline()?null:bootstrapFactories().get(repository).apply(repository);}
 }

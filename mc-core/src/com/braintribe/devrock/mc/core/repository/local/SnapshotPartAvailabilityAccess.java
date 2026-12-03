@@ -59,6 +59,8 @@ import com.braintribe.utils.lcd.LazyInitialized;
  *
  */
 public class SnapshotPartAvailabilityAccess extends AbstractPartAvailabilityAccess {
+ private com.braintribe.devrock.mc.api.context.OperationContext operation = com.braintribe.devrock.mc.api.context.OperationContext.create();
+ public void setOperationContext(com.braintribe.devrock.mc.api.context.OperationContext operation) { this.operation=operation; }
 	
 	private static DeclaredMavenMetaDataMarshaller marshaller = new DeclaredMavenMetaDataMarshaller();
 	private final LazyInitialized<SnapshotInfo> snapshotInfo = new LazyInitialized<>( this::initializeSnapshotInfo);
@@ -122,6 +124,7 @@ public class SnapshotPartAvailabilityAccess extends AbstractPartAvailabilityAcce
 	 * @return - the currently active maven metadata file of the snapshot
 	 */
 	private MavenMetaData loadSnapshotMetadata() {
+		Maybe<ArtifactDataResolution> prepared = !repoDelegate.isOffline() && repoDelegate.resolver() instanceof com.braintribe.devrock.mc.api.resolver.PreparedArtifactDataResolver ? repoDelegate.resolver().resolveMetadata(compiledArtifactIdentification, operation) : null;
 		File metadataFile = ArtifactAddressBuilder.build().root( localRepository.getAbsolutePath()).compiledArtifact(compiledArtifactIdentification).metaData(repository.getName()).toPath().toFile();
 		ReadWriteLock lock = lockSupplier.apply( metadataFile);
 		
@@ -133,7 +136,7 @@ public class SnapshotPartAvailabilityAccess extends AbstractPartAvailabilityAcce
 			if (metadataFile.exists()) {				
 				Duration d = repoDelegate.updateInterval();
 				// TODO : use reflecting method, check repository's RH capability 
-				if (repoDelegate.isOffline() || !FileCommons.requiresUpdate(metadataFile, d, repoDelegate.isDynamic())) {					
+				if (repoDelegate.isOffline() || prepared == null && !FileCommons.requiresUpdate(metadataFile, d, repoDelegate.isDynamic())) {
 					return load( metadataFile);
 				}
 				else {
@@ -150,7 +153,7 @@ public class SnapshotPartAvailabilityAccess extends AbstractPartAvailabilityAcce
 		writeLock.lock();
 		try {				
 			// 
-			Maybe<ArtifactDataResolution> resolutionMaybe = repoDelegate.resolver().resolveMetadata(compiledArtifactIdentification);
+			Maybe<ArtifactDataResolution> resolutionMaybe = prepared != null ? prepared : repoDelegate.resolver().resolveMetadata(compiledArtifactIdentification, operation);
 			
 			if (resolutionMaybe.isUnsatisfiedBy(NotFound.T))
 				return null;

@@ -33,4 +33,12 @@ public interface PartDownloadScope {
 	 * @return - a {@link Promise} with the download job - which is automatically queued 
 	 */
 	Promise<Maybe<ArtifactDataResolution>> download(CompiledArtifactIdentification identification, PartIdentification partIdentification);
+
+ /** Legacy implementations automatically retain the normal download algorithm. */
+ default java.util.List<Promise<Maybe<ArtifactDataResolution>>> downloadAll(java.util.List<com.braintribe.model.artifact.compiled.CompiledPartIdentification> parts) {
+  var promises = new java.util.ArrayList<Promise<Maybe<ArtifactDataResolution>>>();
+  for(var part:parts) promises.add(download(CompiledArtifactIdentification.from(part),PartIdentification.from(part)));
+  return promises;
+ }
+
 }

@@ -15,6 +15,10 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.resolver.classpath;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+import com.braintribe.devrock.mc.api.context.TransitiveWalkAttribute;
+import com.braintribe.devrock.mc.api.context.ClasspathWalkAttribute;
+
 import static java.util.Objects.requireNonNull;
 
 import java.util.ArrayList;
@@ -95,9 +99,11 @@ public class BasicClasspathDependencyResolver implements ClasspathDependencyReso
 	}
 
 	@Override
-	public AnalysisArtifactResolution resolve(ClasspathResolutionContext context, Iterable<? extends CompiledTerminal> terminals) {
+	public AnalysisArtifactResolution resolve(ClasspathResolutionContext context, Iterable<? extends CompiledTerminal> terminals) { return resolve(context, terminals, OperationContext.create()); }
+
+	@Override public AnalysisArtifactResolution resolve(ClasspathResolutionContext context, Iterable<? extends CompiledTerminal> terminals, OperationContext operation) {
 		requireNonNull(context, "Cannot resolve classpath as resolution context is null");
-		return new StatefulClasspathResolver(context, terminals).resolve();
+		return new StatefulClasspathResolver(context, terminals, operation).resolve();
 	}
 	
 	/**
@@ -106,13 +112,15 @@ public class BasicClasspathDependencyResolver implements ClasspathDependencyReso
 	 *
 	 */
 	private class StatefulClasspathResolver {
+		private OperationContext operation;
 		private final List<Pair<AnalysisArtifact, Reason>> collectedErrors = new ArrayList<>();
 		private final ClasspathResolutionContext context;
 		private final Iterable<? extends CompiledTerminal> terminals;
 		private final Set<EqProxy<CompiledDependency>> providedDependencies = ConcurrentHashMap.newKeySet();
 		private final ClasspathResolutionScope scope;
 
-		public StatefulClasspathResolver(ClasspathResolutionContext context, Iterable<? extends CompiledTerminal> terminals) {
+		public StatefulClasspathResolver(ClasspathResolutionContext context, Iterable<? extends CompiledTerminal> terminals, OperationContext operation) {
+			this.operation = operation.newOperation();
 			this.context = context;
 			this.terminals = terminals;
 			this.scope = context.scope();
@@ -142,10 +150,13 @@ public class BasicClasspathDependencyResolver implements ClasspathDependencyReso
 			}
 			
 				
-			TransitiveResolutionContext transitiveResolutionContext = transitiveResolutionContextBuilder.done(); //
+			TransitiveResolutionContext transitiveResolutionContext = transitiveResolutionContextBuilder.done();
+			operation=operation.derive(a->a.set(TransitiveWalkAttribute.class,transitiveResolutionContext).set(ClasspathWalkAttribute.class,context)); //
 			
 			// get all involved artifacts from the transitive dependency resolver 
-			AnalysisArtifactResolution resolution = transitiveDependencyResolver.resolve(transitiveResolutionContext, terminals);
+			AnalysisArtifactResolution resolution = transitiveDependencyResolver.resolve(transitiveResolutionContext, terminals, operation);
+            var control=com.braintribe.devrock.mc.api.context.OperationControl.find(operation);
+            if(control!=null) control.phase("classpath");
 			
 			List<AnalysisTerminal> analysisTerminals = resolution.getTerminals();
 			List<AnalysisDependency> dependencies = new ArrayList<>();
@@ -306,7 +317,7 @@ public class BasicClasspathDependencyResolver implements ClasspathDependencyReso
 
 				PartEnrichingContext enrichingContext = contextBuilder.done();
 				
-				partEnricher.enrich(enrichingContext, resolution);
+				partEnricher.enrich(enrichingContext, resolution, operation);
 			}
 		}
 		

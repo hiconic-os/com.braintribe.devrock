@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.api.resolver;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import com.braintribe.gm.model.reason.Maybe;
 import com.braintribe.model.artifact.compiled.CompiledArtifactIdentification;
 import com.braintribe.model.artifact.essential.ArtifactIdentification;
@@ -38,4 +40,7 @@ public interface ArtifactMetaDataResolver {
 	 * @return - the respective {@link ArtifactDataResolution}
 	 */
 	Maybe<ArtifactDataResolution> resolveMetadata( CompiledArtifactIdentification identification);	
+    default Maybe<ArtifactDataResolution> resolveMetadata(ArtifactIdentification id, OperationContext operation) { return resolveMetadata(id); }
+    default Maybe<ArtifactDataResolution> resolveMetadata(CompiledArtifactIdentification id, OperationContext operation) { return resolveMetadata(id); }
+
 }

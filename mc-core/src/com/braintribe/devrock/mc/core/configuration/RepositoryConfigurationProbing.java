@@ -71,6 +71,9 @@ import com.braintribe.utils.lcd.LazyInitialized;
  *
  */
 public class RepositoryConfigurationProbing implements Supplier<RepositoryConfiguration>, HasConnectivityTokens, LifecycleAware {
+ private java.util.function.Function<Repository,com.braintribe.devrock.mc.api.repository.RepositoryBootstrapExpert> bootstrapExpertSupplier=repository->null;
+ public void setBootstrapExpertSupplier(java.util.function.Function<Repository,com.braintribe.devrock.mc.api.repository.RepositoryBootstrapExpert> supplier){bootstrapExpertSupplier=supplier;}
+
 	private static Logger log = Logger.getLogger(RepositoryConfigurationProbing.class);
 	private final LazyInitialized<RepositoryConfiguration> effective = new LazyInitialized<RepositoryConfiguration>( this::probe); 
 	private Supplier<RepositoryConfiguration> repositoryConfigurationSupplier;
@@ -172,13 +175,18 @@ public class RepositoryConfigurationProbing implements Supplier<RepositoryConfig
 				if (repository.getName().equals("local")) {
 					continue;
 				}
-				if (repository instanceof CodebaseRepository) {
+                if (repository instanceof CodebaseRepository) {
 					continue;
 				}
 				if (repository instanceof WorkspaceRepository) {
 					continue;
 				}
-				futures.put(repository, submit(() -> probe(probedRepositoryConfiguration, repository)));
+				futures.put(repository, submit(() -> {
+                    var expert=bootstrapExpertSupplier.apply(repository);
+                    if(expert==null)return probe(probedRepositoryConfiguration,repository);
+                    var failure=expert.synchronize(new java.io.File(probedRepositoryConfiguration.cachePath()));
+                    return failure==null?Maybe.complete(java.util.Collections.<VersionedArtifactIdentification>emptyList()):failure.<List<VersionedArtifactIdentification>>asMaybe();
+                }));
 			}
 			// collect the values and 'contextualize' all thrown exceptions
 			List<Throwable> throwables = new ArrayList<>();

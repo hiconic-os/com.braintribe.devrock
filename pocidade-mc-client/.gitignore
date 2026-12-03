@@ -1,0 +1,5 @@
+/build
+/dist
+/classes
+/bin
+/.container.cfg.xml

@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.compiled;
 
+import com.braintribe.devrock.mc.api.context.*;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
@@ -121,6 +123,8 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 		expressivePropertyMappings.put("global-exclusions", mappingExclusions);
 	}
 	
+    private com.braintribe.devrock.mc.api.resolver.ArtifactPartResolver descriptorResolver;
+    @Configurable public void setDescriptorResolver(com.braintribe.devrock.mc.api.resolver.ArtifactPartResolver resolver){this.descriptorResolver=resolver;}
 	@Required @Configurable
 	public void setDeclaredArtifactResolver(
 			CompiledArtifactIdentificationAssocResolver<DeclaredArtifact> declaredParentResolver) {
@@ -139,15 +143,22 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 	}
 	
 	@Override
-	public Maybe<CompiledArtifact> resolve(CompiledArtifactIdentification compiledArtifactIdentification) {
+	public Maybe<CompiledArtifact> resolve(CompiledArtifactIdentification compiledArtifactIdentification) { return resolve(compiledArtifactIdentification, OperationContext.create()); }
+
+	@Override
+	public Maybe<CompiledArtifact> resolve(CompiledArtifactIdentification compiledArtifactIdentification, OperationContext operation){ try(var timing = OperationTiming.measure(operation,"mc.compile.inclusive")) {
+        if(descriptorResolver!=null&&!com.braintribe.devrock.mc.api.context.OriginalDescriptorAttribute.required(operation)){
+            var descriptor=descriptorResolver.resolveCompiledDescriptor(compiledArtifactIdentification,operation);
+            if(!descriptor.isUnsatisfiedBy(com.braintribe.gm.model.reason.essential.UnsupportedOperation.T))return descriptor;
+        }
 		pushInProgress(compiledArtifactIdentification);
 		try {
-			return new StatefulArtifactCompiler(compiledArtifactIdentification).compile();
+			return new StatefulArtifactCompiler(compiledArtifactIdentification, operation).compile();
 		}
 		finally {
 			popInProgress(compiledArtifactIdentification);
 		}
-	}
+	 } }
 	
 	private void pushInProgress(CompiledArtifactIdentification compiledArtifactIdentification) {
 		inProgressLocal.get().push(compiledArtifactIdentification);
@@ -208,17 +219,18 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 		}
 	}
 
-	private Maybe<CompiledArtifact> resolveCompiledArtifactCycleAware(CompiledArtifactIdentification cai) {
+	private Maybe<CompiledArtifact> resolveCompiledArtifactCycleAware(CompiledArtifactIdentification cai, OperationContext operation) {
 		List<CompiledArtifactIdentification> cycle = inProgressLocal.get().hasCycle(cai);
 		
 		if (cycle != null) {
 			return TemplateReasons.build(ParentCompilationCycle.T).assign(ParentCompilationCycle::setArtifacts, cycle).toMaybe();
 		}
 		
-		return compiledArtifactResolver.resolve(cai);
+		return compiledArtifactResolver.resolve(cai, operation.derive(a->a.set(com.braintribe.devrock.mc.api.context.OriginalDescriptorAttribute.class,true)));
 	}
 	
 	private class StatefulArtifactCompiler {
+		private final OperationContext operation;
 		private CompiledArtifactIdentification compiledArtifactIdentification;
 		private DeclaredArtifact declaredArtifact;
 		private CompiledArtifact compiledArtifact = CompiledArtifact.T.create();
@@ -234,14 +246,16 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 		 */
 		private List<CompiledArtifact> managedDependencyDeclarators = new ArrayList<>();
 		
-		public StatefulArtifactCompiler(CompiledArtifactIdentification compiledArtifactIdentification) {
+		public StatefulArtifactCompiler(CompiledArtifactIdentification compiledArtifactIdentification, OperationContext operation) {
 			super();
 			this.compiledArtifactIdentification = compiledArtifactIdentification;
+			this.operation = operation;
 		}
 		
 		public StatefulArtifactCompiler(DeclaredArtifact declaredArtifact) {
 			super();
 			this.declaredArtifact = declaredArtifact;
+			this.operation = OperationContext.create();
 		}
 		
 		private Reason initArtifactReason() {
@@ -267,7 +281,7 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 
 		public Maybe<CompiledArtifact> compile() {
 			if (declaredArtifact == null) {
-				Maybe<DeclaredArtifact> declaredArtifactMaybe = declaredArtifactResolver.resolve(compiledArtifactIdentification);
+				Maybe<DeclaredArtifact> declaredArtifactMaybe = declaredArtifactResolver.resolve(compiledArtifactIdentification, operation);
 				
 				if (declaredArtifactMaybe.isUnsatisfied())
 					return declaredArtifactMaybe.whyUnsatisfied().asMaybe();
@@ -357,7 +371,7 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 				
 				compiledArtifact.setParentSolution(parentSolution);
 				
-				Maybe<CompiledArtifactIdentification> parentCaiMaybe = dependencyResolver.resolveDependency(parentDependency);
+				Maybe<CompiledArtifactIdentification> parentCaiMaybe = dependencyResolver.resolveDependency(parentDependency, operation);
 				
 				if (parentCaiMaybe.isUnsatisfied()) {
 					parentSolution.setFailure(parentCaiMaybe.whyUnsatisfied());
@@ -367,7 +381,7 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 				
 				CompiledArtifactIdentification parentCai = parentCaiMaybe.get();
 				
-				Maybe<CompiledArtifact> parentMaybe = resolveCompiledArtifactCycleAware(parentCai);
+				Maybe<CompiledArtifact> parentMaybe = resolveCompiledArtifactCycleAware(parentCai, operation);
 				
 				if (parentMaybe.isUnsatisfied()) {
 					parentSolution.setFailure(parentMaybe.whyUnsatisfied());
@@ -457,7 +471,7 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 					compiledArtifact.getImports().add(importCdi);
 				}
 				
-				Maybe<CompiledArtifactIdentification> importCaiMaybe = dependencyResolver.resolveDependency(importCdi);
+				Maybe<CompiledArtifactIdentification> importCaiMaybe = dependencyResolver.resolveDependency(importCdi, operation);
 				
 				if (importCaiMaybe.isUnsatisfied()) {
 					importSolution.setFailure(importCaiMaybe.whyUnsatisfied());
@@ -471,7 +485,7 @@ public class ArtifactCompiler implements CompiledArtifactResolver, DeclaredArtif
 				
 				CompiledArtifactIdentification importCai = importCaiMaybe.get();
 				
-				Maybe<CompiledArtifact> importArtifactMaybe = resolveCompiledArtifactCycleAware(importCai);
+				Maybe<CompiledArtifact> importArtifactMaybe = resolveCompiledArtifactCycleAware(importCai, operation);
 
 				if (importArtifactMaybe.isUnsatisfied()) {
 					importSolution.setFailure(importArtifactMaybe.whyUnsatisfied());

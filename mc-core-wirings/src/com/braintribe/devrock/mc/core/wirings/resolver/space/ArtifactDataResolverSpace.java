@@ -176,6 +176,7 @@ public class ArtifactDataResolverSpace implements ArtifactDataResolverContract {
 		ArtifactCompiler bean = new ArtifactCompiler();
 		bean.setDependencyResolver(dependencyResolver());
 		bean.setDeclaredArtifactResolver(declaredArtifactResolver());
+        bean.setDescriptorResolver(artifactResolver());
 		bean.setCompiledArtifactResolver(redirectAwareCompiledArtifactResolver());
 		return bean;
 	}
@@ -292,6 +293,7 @@ public class ArtifactDataResolverSpace implements ArtifactDataResolverContract {
 		RepositoryConfigurationProbing bean = new RepositoryConfigurationProbing();
 		bean.setRepositoryConfigurationSupplier(this::enrichedRepositoryConfiguration);
 		bean.setRepositoryProbingSupportSupplier(artifactDataBackend::probingSupport);	
+        bean.setBootstrapExpertSupplier(artifactDataBackend::bootstrapExpert);
 		bean.setArtifactFilterSupplier( changesSynchronization()::getFilterForRepository);
 		bean.setChangesSynchronization(changesSynchronization());
 		bean.setProbingResultPersistenceExpert(probingResultPersistenceExpert());

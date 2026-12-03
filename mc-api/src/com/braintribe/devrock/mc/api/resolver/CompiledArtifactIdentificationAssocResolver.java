@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.api.resolver;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import com.braintribe.gm.model.reason.Maybe;
 import com.braintribe.model.artifact.compiled.CompiledArtifactIdentification;
 
@@ -30,4 +32,6 @@ public interface CompiledArtifactIdentificationAssocResolver<V> {
 	 * @return - what ever it returns
 	 */
 	Maybe<V> resolve( CompiledArtifactIdentification compiledArtifactIdentification);
+    default Maybe<V> resolve(CompiledArtifactIdentification id, OperationContext operation) { return resolve(id); }
+
 }

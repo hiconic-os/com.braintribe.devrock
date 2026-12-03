@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.api.classpath;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import java.util.Collections;
 
 import com.braintribe.model.artifact.analysis.AnalysisArtifactResolution;
@@ -43,4 +45,6 @@ public interface ClasspathDependencyResolver {
 	default AnalysisArtifactResolution resolve(ClasspathResolutionContext context, CompiledTerminal terminal) {
 		return resolve(context, Collections.singletonList(terminal));
 	}
+    default AnalysisArtifactResolution resolve(ClasspathResolutionContext context, Iterable<? extends CompiledTerminal> terminals, OperationContext operation) { return resolve(context, terminals); }
+
 }

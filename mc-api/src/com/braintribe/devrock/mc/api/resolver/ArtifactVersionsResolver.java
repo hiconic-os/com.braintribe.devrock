@@ -15,6 +15,8 @@
 // ============================================================================
 package com.braintribe.devrock.mc.api.resolver;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+
 import java.util.List;
 
 import com.braintribe.devrock.mc.api.commons.VersionInfo;
@@ -35,4 +37,7 @@ public interface ArtifactVersionsResolver {
 	List<VersionInfo> getVersions( ArtifactIdentification artifactIdentification); 
 	
 	Maybe<List<VersionInfo>> getVersionsReasoned( ArtifactIdentification artifactIdentification); 
+    default Maybe<List<VersionInfo>> getVersionsReasoned(ArtifactIdentification id, OperationContext operation) { return getVersionsReasoned(id); }
+    default List<VersionInfo> getVersions(ArtifactIdentification id, OperationContext operation) { return getVersionsReasoned(id, operation).get(); }
+
 }

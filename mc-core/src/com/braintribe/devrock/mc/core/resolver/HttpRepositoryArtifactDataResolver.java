@@ -109,6 +109,10 @@ public class HttpRepositoryArtifactDataResolver extends HttpRepositoryBase imple
 		}
 	}
 
+	/** Explicit capability selection for embedded callers; environment remains the default. */
+	@Configurable
+	public void setGithubHandlingEnabled(boolean enabled) { activateGithubHandling = enabled; }
+
 	@Configurable
 	public void setChecksumPolicy(ChecksumPolicy checksumPolicy) {
 		this.checksumPolicy = checksumPolicy;
@@ -472,6 +476,38 @@ public class HttpRepositoryArtifactDataResolver extends HttpRepositoryBase imple
 		return getPartsOfFromStandardRepo(compiledArtifactIdentification);
 	}
 
+	/** Exact upstream file names, including metadata, non-conventional files and checksum assertions.
+	 * Kept separate from the legacy classifier/type-only part reflection contract. */
+	public Maybe<List<String>> getGitHubFileNamesReasoned(CompiledArtifactIdentification artifact) {
+		GitHubInfo info = hasGitHubInfo();
+		if (info == null) return Reasons.build(NotFound.T).text("GitHub reflection is not enabled").toMaybe();
+		Maybe<String> html = getGitHubPartOverviewContent(info, artifact);
+		if (html.isUnsatisfied()) return html.whyUnsatisfied().asMaybe();
+		List<String> names = parseGitHubFileNames(html.get());
+		if (names.isEmpty()) return Reasons.build(NotFound.T).text("GitHub package page has no recognized file inventory").toMaybe();
+		return Maybe.complete(names);
+	}
+
+	/** Parse only download-link labels, never arbitrary text elsewhere on the package page. */
+	public static List<String> parseGitHubFileNames(String html) {
+		var names = new java.util.LinkedHashSet<String>();
+		var anchors = Pattern.compile("<a\\b[^>]*href=[\"']https://github-registry-files\\.githubusercontent\\.com/[^\"']*[\"'][^>]*>(.*?)</a>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE).matcher(html);
+		while (anchors.find()) {
+			var label = Pattern.compile("<span\\b[^>]*class=[\"'][^\"']*\\bflex-auto\\b[^\"']*[\"'][^>]*>([^<]*)</span>", Pattern.DOTALL).matcher(anchors.group(1));
+			if (!label.find()) continue;
+			String name = Pattern.compile("&(#x[0-9a-fA-F]+|#[0-9]+|amp|quot|apos|lt|gt);").matcher(label.group(1).trim()).replaceAll(entity -> {
+				String value = entity.group(1);
+				String decoded = switch (value) { case "amp" -> "&"; case "quot" -> "\""; case "apos" -> "'"; case "lt" -> "<"; case "gt" -> ">";
+					default -> new String(Character.toChars(Integer.parseInt(value.substring(value.startsWith("#x") ? 2 : 1), value.startsWith("#x") ? 16 : 10))); };
+				return Matcher.quoteReplacement(decoded);
+			});
+			if (name.isEmpty() || name.equals(".") || name.equals("..") || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0 || name.chars().anyMatch(Character::isISOControl))
+				throw new IllegalArgumentException("Invalid file name in GitHub package inventory");
+			names.add(name);
+		}
+		return new ArrayList<>(names);
+	}
+
 	private Maybe<List<PartReflection>> getPartsOfFromGitHub(GitHubInfo gitHubInfo, CompiledArtifactIdentification compiledArtifactIdentification) {
 		Maybe<String> htmlDataMaybe = getGitHubPartOverviewContent(gitHubInfo, compiledArtifactIdentification);
 
@@ -509,7 +545,7 @@ public class HttpRepositoryArtifactDataResolver extends HttpRepositoryBase imple
 
 		final String idUrl = "https://api.github.com/orgs/" + org + "/packages/maven/" + groupId + "." + artifactId;
 
-		return partOverviewCache.computeIfAbsent(idUrl, url -> getGitHubPartOverviewContentCached(url, gitHubInfo, compiledArtifactIdentification));
+		return partOverviewCache.computeIfAbsent(idUrl + "#" + compiledArtifactIdentification.getVersion().asString(), url -> getGitHubPartOverviewContentCached(url, gitHubInfo, compiledArtifactIdentification));
 	}
 
 	private Maybe<String> getGitHubPartOverviewContentCached(String idUrl, GitHubInfo gitHubInfo, CompiledArtifactIdentification compiledArtifactIdentification) {

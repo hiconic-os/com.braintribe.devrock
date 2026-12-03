@@ -307,49 +307,9 @@ public class BasicRepositoryViewResolver implements RepositoryViewResolver {
 		}
 
 		
-		private RepositoryConfiguration createMergedRepositoryConfiguration(Map<RepositoryView, AnalysisArtifact> repositoryViews,
-				boolean enableDevelopmentMode) {
-
-			RepositoryConfiguration mergedRepositoryConfiguration = context.baseConfiguration();
-			
-			if (mergedRepositoryConfiguration == null) {
-				mergedRepositoryConfiguration = RepositoryConfiguration.T.create();
-			}
-			
-			List<Repository> mergedRepositoryConfigurationRepositories = mergedRepositoryConfiguration.getRepositories();
-
-			// We silently remove the null key from the repositoryViews. This can happen if a YAML file of ReposisotyView
-			// file is empty.
-			repositoryViews.keySet().removeIf(Objects::isNull);
-			validateRepositoryViews(repositoryViews);
-
-			List<ConfigurationEnrichment> configurationEnrichments = new ArrayList<ConfigurationEnrichment>();
-
-			for (RepositoryView repositoryView : repositoryViews.keySet()) {
-				mergeRepositories(repositoryView.getRepositories(), mergedRepositoryConfigurationRepositories);
-				configurationEnrichments.addAll(NullSafe.collection(repositoryView.getEnrichments()));
-			}
-			
-			configurationEnrichments.addAll(context.enrichments());
-
-			for (ConfigurationEnrichment configurationEnrichment : configurationEnrichments) {
-				enrichRepositories(mergedRepositoryConfigurationRepositories, configurationEnrichment);
-			}
-			
-			normalizeDisjunctionArtifactFilters(mergedRepositoryConfigurationRepositories);
-			if (enableDevelopmentMode) {
-				wrapFiltersWithStandardDevelopmentViewArtifactFilters(mergedRepositoryConfigurationRepositories);
-			}
-			
-			// Order repositories by their type and filter qualities
-			Comparator<Repository> comparator = Comparator //
-					.comparing(this::getRepositoryTypePrio) //
-					.thenComparing(this::getRepositoryFilterPrio);
-			
-			mergedRepositoryConfigurationRepositories.sort(comparator);
-			
-			return mergedRepositoryConfiguration;
-		}
+        private RepositoryConfiguration createMergedRepositoryConfiguration(Map<RepositoryView, AnalysisArtifact> repositoryViews, boolean enableDevelopmentMode) {
+            return composeRepositoryViews(repositoryViews, enableDevelopmentMode, context.baseConfiguration(), context.enrichments());
+        }
 		
 		private int getRepositoryTypePrio(Repository repo) {
 			if (repo instanceof MavenFileSystemRepository)
@@ -392,6 +352,51 @@ public class BasicRepositoryViewResolver implements RepositoryViewResolver {
 		}
 		
 	}
+
+    /** Compose view definitions without resolving artifacts or performing client cache IO.
+     * Inputs are mutable, as in the existing repository-view resolution path. */
+    public static RepositoryConfiguration composeRepositoryViews(Map<RepositoryView, AnalysisArtifact> repositoryViews,
+            boolean enableDevelopmentMode, RepositoryConfiguration baseConfiguration, List<ConfigurationEnrichment> enrichments) {
+			RepositoryConfiguration mergedRepositoryConfiguration = baseConfiguration;
+
+			if (mergedRepositoryConfiguration == null) {
+				mergedRepositoryConfiguration = RepositoryConfiguration.T.create();
+			}
+
+			List<Repository> mergedRepositoryConfigurationRepositories = mergedRepositoryConfiguration.getRepositories();
+
+			// We silently remove the null key from the repositoryViews. This can happen if a YAML file of ReposisotyView
+			// file is empty.
+			repositoryViews.keySet().removeIf(Objects::isNull);
+			validateRepositoryViews(repositoryViews);
+
+			List<ConfigurationEnrichment> configurationEnrichments = new ArrayList<ConfigurationEnrichment>();
+
+			for (RepositoryView repositoryView : repositoryViews.keySet()) {
+				mergeRepositories(repositoryView.getRepositories(), mergedRepositoryConfigurationRepositories);
+				configurationEnrichments.addAll(NullSafe.collection(repositoryView.getEnrichments()));
+			}
+
+			configurationEnrichments.addAll(enrichments);
+
+			for (ConfigurationEnrichment configurationEnrichment : configurationEnrichments) {
+				enrichRepositories(mergedRepositoryConfigurationRepositories, configurationEnrichment);
+			}
+
+			normalizeDisjunctionArtifactFilters(mergedRepositoryConfigurationRepositories);
+			if (enableDevelopmentMode) {
+				wrapFiltersWithStandardDevelopmentViewArtifactFilters(mergedRepositoryConfigurationRepositories);
+			}
+
+			// Order repositories by their type and filter qualities
+			Comparator<Repository> comparator = Comparator //
+					.comparing((Repository repo) -> repo instanceof MavenFileSystemRepository ? 0 : 1) //
+					.thenComparing(repo -> repo.getArtifactFilter() != null ? 0 : 1);
+
+			mergedRepositoryConfigurationRepositories.sort(comparator);
+
+			return mergedRepositoryConfiguration;
+		}
 
 	private Maybe<RepositoryView> readRepositoryView(AnalysisArtifact analysisArtifact) {
 		final Optional<Resource> partFile = findPartResource(analysisArtifact, REPOSITORY_VIEW_PART_IDENTIFICATION);

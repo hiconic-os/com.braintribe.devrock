@@ -27,4 +27,8 @@ public interface PartEnricher {
 	default void enrich(PartEnrichingContext context, AnalysisArtifact solution) {
 		enrich(context, Collections.singleton(solution));
 	}
+
+ default void enrich(PartEnrichingContext context, AnalysisArtifactResolution resolution, com.braintribe.devrock.mc.api.context.OperationContext operation) { enrich(context,resolution); }
+ default void enrich(PartEnrichingContext context, Iterable<AnalysisArtifact> solutions, com.braintribe.devrock.mc.api.context.OperationContext operation) { enrich(context,solutions); }
+
 }

@@ -15,6 +15,9 @@
 // ============================================================================
 package com.braintribe.devrock.mc.core.download;
 
+import com.braintribe.devrock.mc.api.context.OperationContext;
+import com.braintribe.model.artifact.compiled.CompiledPartIdentification;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,13 +60,16 @@ public class BasicPartEnricher implements PartEnricher {
 	
 	@Override
 	public void enrich(PartEnrichingContext context, AnalysisArtifactResolution resolution) {
-		new StateFullEnricher(context).enrich(resolution);
+		enrich(context,resolution,OperationContext.create());
 	}
 
 	@Override
 	public void enrich(PartEnrichingContext context, Iterable<AnalysisArtifact> solutions) {
-		new StateFullEnricher(context).enrich(solutions);
+		enrich(context,solutions,OperationContext.create());
 	}
+
+ @Override public void enrich(PartEnrichingContext context, AnalysisArtifactResolution resolution, OperationContext operation) { new StateFullEnricher(context,operation).enrich(resolution); }
+ @Override public void enrich(PartEnrichingContext context, Iterable<AnalysisArtifact> solutions, OperationContext operation) { new StateFullEnricher(context,operation).enrich(solutions); }
 
 	private static class AsyncPartDownloadEntry {
 		AnalysisArtifact artifact;
@@ -79,11 +85,12 @@ public class BasicPartEnricher implements PartEnricher {
 	}
 	
 	private class StateFullEnricher {
-		private final PartDownloadScope downloadScope = partDownloadManager.openDownloadScope();
+		private final PartDownloadScope downloadScope;
 		private final List<AsyncPartDownloadEntry> asyncPartDownloadEntries = new ArrayList<>();
 		private final PartEnrichingContext context;
 		
-		public StateFullEnricher(PartEnrichingContext context) {
+		public StateFullEnricher(PartEnrichingContext context, OperationContext operation) {
+			this.downloadScope=partDownloadManager.openDownloadScope(operation);
 			this.context = context;
 		}
 
@@ -151,6 +158,16 @@ public class BasicPartEnricher implements PartEnricher {
 				enrich(artifact);
 			}
 			
+
+            // All enrichment experts have finished before any transport is selected.
+            var requests=new java.util.LinkedHashMap<String,CompiledPartIdentification>();
+            for(var entry:asyncPartDownloadEntries){var part=CompiledPartIdentification.from(CompiledArtifactIdentification.from(entry.artifact),entry.enrichment);requests.putIfAbsent(part.asString(),part);}
+            var parts=new java.util.ArrayList<>(requests.values());
+            var promises=downloadScope.downloadAll(parts);
+            if(promises.size()!=parts.size())throw new IllegalStateException("Download scope returned a different number of results");
+            var byIdentity=new java.util.HashMap<String,Promise<Maybe<ArtifactDataResolution>>>();
+            for(int i=0;i<parts.size();i++)byIdentity.put(parts.get(i).asString(),promises.get(i));
+            for(var entry:asyncPartDownloadEntries)entry.promise=byIdentity.get(CompiledPartIdentification.from(CompiledArtifactIdentification.from(entry.artifact),entry.enrichment).asString());
 			for (AsyncPartDownloadEntry entry: asyncPartDownloadEntries) {
 				Maybe<ArtifactDataResolution> optionalResolution;
 				try {
@@ -248,7 +265,7 @@ public class BasicPartEnricher implements PartEnricher {
 
 
 		private void downloadPart(AnalysisArtifact analysisArtifact, PartEnrichment enrichment) {
-			Promise<Maybe<ArtifactDataResolution>> promise = downloadScope.download(CompiledArtifactIdentification.from(analysisArtifact), enrichment);
+			Promise<Maybe<ArtifactDataResolution>> promise = null; // Filled after complete demand collection.
 			
 			AsyncPartDownloadEntry entry = new AsyncPartDownloadEntry(analysisArtifact, enrichment, promise);
 			asyncPartDownloadEntries.add(entry);

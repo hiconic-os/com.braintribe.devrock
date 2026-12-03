@@ -94,7 +94,37 @@ public class RepositoryConfigurationAutoFilterTest {
 		assertEquals(Collections.emptyList(), changes.purged.get(resolved));
 	}
 
+	@Test
+	public void bootstrapExpertOwnsInvalidationWithoutLegacyIndexProbe() {
+		Synchronization changes = new Synchronization();
+		java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+		Repository result = probe(null, changes, root -> {
+			assertEquals(temporary.getRoot(), root);
+			calls.incrementAndGet();
+			return null;
+		});
+		assertEquals(1, calls.get());
+		assertEquals(0, changes.queries);
+		assertTrue(changes.purged.get(result).isEmpty());
+		assertNull(result.getFailure());
+	}
+
+	@Test
+	public void bootstrapFailureIsPreservedOnRepository() {
+		Synchronization changes = new Synchronization();
+		Repository result = probe(null, changes, root ->
+			com.braintribe.gm.model.reason.essential.InternalError.create("checkpoint unavailable"));
+		assertNotNull(result.getFailure());
+		assertTrue(result.getFailure().stringify().contains("checkpoint unavailable"));
+		assertEquals(0, changes.queries);
+	}
+
 	private Repository probe(ArtifactFilter filter, Synchronization changes) {
+		return probe(filter, changes, null);
+	}
+
+	private Repository probe(ArtifactFilter filter, Synchronization changes,
+			com.braintribe.devrock.mc.api.repository.RepositoryBootstrapExpert expert) {
 		RepositoryConfiguration configuration = RepositoryConfiguration.T.create();
 		configuration.setCachePath(temporary.getRoot().getAbsolutePath());
 		IndexedMavenHttpRepository repository = IndexedMavenHttpRepository.T.create();
@@ -106,6 +136,7 @@ public class RepositoryConfigurationAutoFilterTest {
 
 		RepositoryConfigurationProbing probing = new RepositoryConfigurationProbing();
 		probing.setRepositoryConfigurationSupplier(() -> configuration);
+		probing.setBootstrapExpertSupplier(repo -> expert);
 		probing.setChangesSynchronization(changes);
 		probing.setArtifactFilterSupplier(changes::getFilterForRepository);
 		probing.setRepositoryProbingSupportSupplier(repo -> new RepositoryProbingSupport() {
@@ -115,7 +146,7 @@ public class RepositoryConfigurationAutoFilterTest {
 		probing.postConstruct();
 		try {
 			RepositoryConfiguration result = probing.get();
-			assertFalse(result.hasFailed());
+			if (result.getRepositories().stream().noneMatch(r -> r.getFailure()!=null)) assertFalse(result.hasFailed());
 			assertSame(filter, repository.getArtifactFilter());
 			return result.getRepositories().get(0);
 		} finally {
